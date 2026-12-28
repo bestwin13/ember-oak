@@ -468,6 +468,17 @@ function RestaurantSceneCanvas({ activeDishId, resetTrigger, isLightMode }) {
     spot: null,
     warmBack: null,
   });
+
+  // Compute responsive camera distance so the dish fits fully on mobile screens
+  const getResponsiveRadius = () => {
+    const w = containerRef.current?.clientWidth || window.innerWidth;
+    const h = containerRef.current?.clientHeight || window.innerHeight;
+    const aspect = w / Math.max(h, 1);
+    if (aspect < 0.7) return 8.2;
+    if (aspect < 1.0) return 6.9;
+    return 5.4;
+  };
+
   const cameraStateRef = useRef({
     theta: 0,
     phi: 1.05,
@@ -482,9 +493,10 @@ function RestaurantSceneCanvas({ activeDishId, resetTrigger, isLightMode }) {
 
   // Reset camera on trigger
   useEffect(() => {
+    const r = getResponsiveRadius();
     cameraStateRef.current.targetTheta = 0;
     cameraStateRef.current.targetPhi = 1.05;
-    cameraStateRef.current.targetRadius = 5.4;
+    cameraStateRef.current.targetRadius = r;
   }, [resetTrigger]);
 
   // Swap 3D dish model when activeDishId changes
@@ -536,6 +548,11 @@ function RestaurantSceneCanvas({ activeDishId, resetTrigger, isLightMode }) {
       0.1,
       50
     );
+
+    // Apply responsive starting zoom immediately on mount
+    const initialRadius = getResponsiveRadius();
+    cameraStateRef.current.radius = initialRadius;
+    cameraStateRef.current.targetRadius = initialRadius;
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     renderer.setSize(container.clientWidth, container.clientHeight);
@@ -660,7 +677,7 @@ function RestaurantSceneCanvas({ activeDishId, resetTrigger, isLightMode }) {
       e.preventDefault();
       cameraStateRef.current.targetRadius = Math.max(
         3.0,
-        Math.min(7.5, cameraStateRef.current.targetRadius + e.deltaY * 0.003)
+        Math.min(10.0, cameraStateRef.current.targetRadius + e.deltaY * 0.003)
       );
     };
 
@@ -677,6 +694,7 @@ function RestaurantSceneCanvas({ activeDishId, resetTrigger, isLightMode }) {
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      cameraStateRef.current.targetRadius = getResponsiveRadius();
     };
     window.addEventListener('resize', onResize);
 
@@ -782,7 +800,7 @@ export default function App() {
   const [orderStatusStep, setOrderStatusStep] = useState(null);
   const [toast, setToast] = useState(null);
   const [waiterCalled, setWaiterCalled] = useState(false);
-  const [isLightMode, setIsLightMode] = useState(true);
+  const [isLightMode, setIsLightMode] = useState(false);
 
   const showToast = (msg) => {
     setToast(msg);
