@@ -19,7 +19,9 @@ import {
   SlidersHorizontal,
   ArrowRight,
   Info,
-  Bell
+  Bell,
+  Sun,
+  Moon
 } from 'lucide-react';
 
 // ============================================================================
@@ -284,20 +286,26 @@ function buildRamen3D() {
   add(new THREE.TorusGeometry(1.16, 0.032, 14, 48), { color: 0xc2a278, roughness: 0.32, metalness: 0.55 }, [0, 0.82, 0], [Math.PI / 2, 0, 0], [1, 1, 1], false);
   // Glossy rich Tonkotsu broth (raised to sit visibly near the rim)
   add(new THREE.CylinderGeometry(1.12, 1.12, 0.06, 44), { color: 0xc26d18, roughness: 0.12, metalness: 0.12 }, [0, 0.8, 0], [0, 0, 0], [1, 1, 1], false, true);
-  // Springy wavy noodles (layered curved strands clearly visible above the broth)
+  // Springy wavy noodles (constrained within circular broth radius to prevent clipping & z-fighting)
   const noodleMat = new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.36 });
+  const maxBrothRadius = 0.88;
   for (let i = 0; i < 14; i++) {
     const zOffset = -0.58 + (i / 13) * 1.16;
+    const halfSpan = Math.sqrt(Math.max(0.08, maxBrothRadius * maxBrothRadius - zOffset * zOffset)) * 0.88;
     const pts = [];
-    for (let j = 0; j <= 10; j++) {
-      const t = j / 10;
-      const x = -0.68 + t * 1.36;
-      const y = 0.835 + Math.sin(t * Math.PI * 3 + i * 0.7) * 0.025 + (1 - Math.abs(zOffset) / 0.7) * 0.04;
-      const z = zOffset + Math.cos(t * Math.PI * 2 + i * 0.5) * 0.05;
+    for (let j = 0; j <= 12; j++) {
+      const t = j / 12;
+      const x = -halfSpan + t * halfSpan * 2;
+      const wave = Math.sin(t * Math.PI * 3 + i * 0.7) * 0.022;
+      const dome = Math.sin(t * Math.PI) * 0.055;
+      const y = 0.845 + wave + dome + (1 - Math.abs(zOffset) / 0.7) * 0.025;
+      const z = zOffset + Math.cos(t * Math.PI * 2 + i * 0.5) * 0.04;
       pts.push(new THREE.Vector3(x, y, z));
     }
     const curve = new THREE.CatmullRomCurve3(pts);
-    const strand = new THREE.Mesh(new THREE.TubeGeometry(curve, 24, 0.024, 8, false), noodleMat);
+    const strand = new THREE.Mesh(new THREE.TubeGeometry(curve, 28, 0.024, 10, false), noodleMat);
+    strand.castShadow = true;
+    strand.receiveShadow = true;
     g.add(strand);
   }
   // Braised chashu slices
@@ -447,10 +455,19 @@ function buildDishById(id) {
 // ============================================================================
 // PURE THREE.JS INTERACTIVE CANVAS COMPONENT
 // ============================================================================
-function RestaurantSceneCanvas({ activeDishId, resetTrigger }) {
+function RestaurantSceneCanvas({ activeDishId, resetTrigger, isLightMode }) {
   const containerRef = useRef(null);
   const dishRootRef = useRef(null);
   const dishUpdaterRef = useRef(null);
+  const activeDishIdRef = useRef(activeDishId);
+  const sceneThemeRefs = useRef({
+    scene: null,
+    table: null,
+    motes: null,
+    ambient: null,
+    spot: null,
+    warmBack: null,
+  });
   const cameraStateRef = useRef({
     theta: 0,
     phi: 1.05,
@@ -463,35 +480,55 @@ function RestaurantSceneCanvas({ activeDishId, resetTrigger }) {
     lastY: 0,
   });
 
-  // Reset camera when button clicked
+  // Reset camera on trigger
   useEffect(() => {
-    if (resetTrigger > 0) {
-      cameraStateRef.current.targetTheta = 0;
-      cameraStateRef.current.targetPhi = 1.05;
-      cameraStateRef.current.targetRadius = 5.4;
-    }
+    cameraStateRef.current.targetTheta = 0;
+    cameraStateRef.current.targetPhi = 1.05;
+    cameraStateRef.current.targetRadius = 5.4;
   }, [resetTrigger]);
 
-  // Swap 3D dish smoothly when activeDishId changes
+  // Swap 3D dish model when activeDishId changes
   useEffect(() => {
-    const root = dishRootRef.current;
-    if (!root) return;
-    while (root.children.length > 0) {
-      root.remove(root.children[0]);
+    activeDishIdRef.current = activeDishId;
+    const dishRoot = dishRootRef.current;
+    if (!dishRoot) return;
+    while (dishRoot.children.length > 0) {
+      dishRoot.remove(dishRoot.children[0]);
     }
     const { group, update } = buildDishById(activeDishId);
-    root.add(group);
-    root.scale.set(0.65, 0.65, 0.65);
+    dishRoot.add(group);
+    dishRoot.scale.set(0.65, 0.65, 0.65);
     dishUpdaterRef.current = update;
   }, [activeDishId]);
+
+  // Update 3D scene lighting, background, fog, and table for Light/Dark mode
+  useEffect(() => {
+    const refs = sceneThemeRefs.current;
+    if (!refs.scene) return;
+    const bgHex = isLightMode ? '#f5f2ed' : '#0a0908';
+    refs.scene.background.set(bgHex);
+    refs.scene.fog.color.set(bgHex);
+    if (refs.table) {
+      refs.table.material.color.set(isLightMode ? 0xe6e0d6 : 0x171412);
+      refs.table.material.roughness = isLightMode ? 0.72 : 0.65;
+    }
+    if (refs.motes) {
+      refs.motes.material.color.set(isLightMode ? 0xb89b6a : 0xe7d3b0);
+      refs.motes.material.opacity = isLightMode ? 0.18 : 0.25;
+    }
+    if (refs.ambient) refs.ambient.intensity = isLightMode ? 0.75 : 0.5;
+    if (refs.spot) refs.spot.intensity = isLightMode ? 2.1 : 2.4;
+    if (refs.warmBack) refs.warmBack.intensity = isLightMode ? 0.65 : 0.9;
+  }, [isLightMode]);
 
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#0a0908');
-    scene.fog = new THREE.Fog('#0a0908', 6.8, 16.5);
+    const initialBg = isLightMode ? '#f5f2ed' : '#0a0908';
+    scene.background = new THREE.Color(initialBg);
+    scene.fog = new THREE.Fog(initialBg, 6.8, 16.5);
 
     const camera = new THREE.PerspectiveCamera(
       36,
@@ -508,14 +545,15 @@ function RestaurantSceneCanvas({ activeDishId, resetTrigger }) {
     container.appendChild(renderer.domElement);
 
     // Warm Bistro Lighting
-    scene.add(new THREE.AmbientLight(0xfff8f0, 0.5));
-    const spotLight = new THREE.SpotLight(0xfff3d6, 2.4, 20, 0.45, 0.9, 1.25);
+    const ambientLight = new THREE.AmbientLight(0xfff8f0, isLightMode ? 0.75 : 0.5);
+    scene.add(ambientLight);
+    const spotLight = new THREE.SpotLight(0xfff3d6, isLightMode ? 2.1 : 2.4, 20, 0.45, 0.9, 1.25);
     spotLight.position.set(3.2, 6.8, 4.2);
     spotLight.castShadow = true;
     spotLight.shadow.mapSize.set(1024, 1024);
     scene.add(spotLight);
 
-    const warmBack = new THREE.PointLight(0xd9b382, 0.9, 14);
+    const warmBack = new THREE.PointLight(0xd9b382, isLightMode ? 0.65 : 0.9, 14);
     warmBack.position.set(-4, 3, -3);
     scene.add(warmBack);
 
@@ -524,27 +562,47 @@ function RestaurantSceneCanvas({ activeDishId, resetTrigger }) {
     scene.add(fillFront);
 
     // Floating Ambient Dust Motes
-    const moteCount = 28;
+    const moteCount = 36;
     const motePositions = new Float32Array(moteCount * 3);
     for (let i = 0; i < moteCount; i++) {
-      motePositions[i * 3] = (Math.random() - 0.5) * 8;
-      motePositions[i * 3 + 1] = 0.4 + Math.random() * 4;
-      motePositions[i * 3 + 2] = (Math.random() - 0.5) * 8;
+      motePositions[i * 3] = (Math.random() - 0.5) * 6;
+      motePositions[i * 3 + 1] = Math.random() * 3.5 + 0.3;
+      motePositions[i * 3 + 2] = (Math.random() - 0.5) * 6;
     }
     const moteGeo = new THREE.BufferGeometry();
     moteGeo.setAttribute('position', new THREE.BufferAttribute(motePositions, 3));
-    const moteMat = new THREE.PointsMaterial({ color: 0xe7d3b0, size: 0.045, transparent: true, opacity: 0.25 });
-    const motes = new THREE.Points(moteGeo, moteMat);
+    const motes = new THREE.Points(
+      moteGeo,
+      new THREE.PointsMaterial({
+        color: isLightMode ? 0xb89b6a : 0xe7d3b0,
+        size: 0.032,
+        transparent: true,
+        opacity: isLightMode ? 0.18 : 0.25,
+      })
+    );
     scene.add(motes);
 
-    // Minimalist Matte Obsidian Table
+    // Minimalist Matte Obsidian / Alabaster Table
     const table = new THREE.Mesh(
       new THREE.CylinderGeometry(6.5, 6.5, 0.1, 64),
-      new THREE.MeshStandardMaterial({ color: 0x171412, roughness: 0.65, metalness: 0.12 })
+      new THREE.MeshStandardMaterial({
+        color: isLightMode ? 0xe6e0d6 : 0x171412,
+        roughness: isLightMode ? 0.72 : 0.65,
+        metalness: 0.12,
+      })
     );
     table.position.set(0, -0.04, 0);
     table.receiveShadow = true;
     scene.add(table);
+
+    sceneThemeRefs.current = {
+      scene,
+      table,
+      motes,
+      ambient: ambientLight,
+      spot: spotLight,
+      warmBack,
+    };
 
     // Centerpiece Showcase Group (Plate + Dish)
     const showcaseGroup = new THREE.Group();
@@ -629,12 +687,16 @@ function RestaurantSceneCanvas({ activeDishId, resetTrigger }) {
       frameId = requestAnimationFrame(animate);
       const t = clock.getElapsedTime();
 
-      // Gentle float & rotation
-      showcaseGroup.rotation.y += 0.0045;
-      showcaseGroup.position.y = Math.sin(t * 1.2) * 0.05;
+      // Keep the ramen noodles static; gently float & rotate other dishes
+      if (activeDishIdRef.current === 'ramen') {
+        showcaseGroup.rotation.y = 0;
+        showcaseGroup.position.y = 0;
+      } else {
+        showcaseGroup.rotation.y += 0.0045;
+        showcaseGroup.position.y = Math.sin(t * 1.2) * 0.05;
+      }
       dishRoot.scale.lerp(new THREE.Vector3(1, 1, 1), 0.1);
 
-      // Update steam particles if present
       if (dishUpdaterRef.current) {
         dishUpdaterRef.current(t);
       }
@@ -720,6 +782,7 @@ export default function App() {
   const [orderStatusStep, setOrderStatusStep] = useState(null);
   const [toast, setToast] = useState(null);
   const [waiterCalled, setWaiterCalled] = useState(false);
+  const [isLightMode, setIsLightMode] = useState(true);
 
   const showToast = (msg) => {
     setToast(msg);
@@ -830,7 +893,11 @@ export default function App() {
   };
 
   return (
-    <div className="relative w-screen h-screen overflow-hidden bg-[#0a0908] text-stone-100 font-sans select-none antialiased">
+    <div
+      className={`relative w-screen h-screen overflow-hidden font-sans select-none antialiased transition-colors duration-300 ${
+        isLightMode ? 'bg-[#f5f2ed] text-stone-900' : 'bg-[#0a0908] text-stone-100'
+      }`}
+    >
       {/* ================================================================ */}
       {/* 3D INTERACTIVE CANVAS                                            */}
       {/* ================================================================ */}
@@ -839,52 +906,77 @@ export default function App() {
           <RestaurantSceneCanvas
             activeDishId={activeDish.id}
             resetTrigger={resetTrigger}
+            isLightMode={isLightMode}
           />
         </WebGLErrorBoundary>
       </div>
 
       {/* Subtle Vignette */}
-      <div className="pointer-events-none absolute inset-0 z-10 bg-gradient-to-b from-black/60 via-transparent to-black/80" />
+      <div
+        className={`pointer-events-none absolute inset-0 z-10 bg-gradient-to-b ${
+          isLightMode
+            ? 'from-[#f5f2ed]/75 via-transparent to-[#f5f2ed]/85'
+            : 'from-black/60 via-transparent to-black/80'
+        }`}
+      />
 
       {/* ================================================================ */}
       {/* TOP BAR HUD                                                      */}
       {/* ================================================================ */}
-      <header className="absolute top-0 left-0 right-0 z-20 px-5 sm:px-8 pt-6 pb-3 flex flex-wrap items-center justify-between gap-4">
+      <header className="absolute top-0 left-0 right-0 z-20 px-4 sm:px-8 pt-4 sm:pt-6 pb-2 sm:pb-3 flex items-center justify-between gap-2 sm:gap-4">
         {/* Branding & Table Indicator */}
-        <div className="flex items-center gap-4">
-          <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 sm:gap-4 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3">
             <div className="w-2 h-2 rounded-full bg-[#c8a97e]" />
             <div>
-              <h1 className="text-sm sm:text-base font-light tracking-[0.32em] text-stone-50 leading-none">
+              <h1
+                className={`text-xs sm:text-base font-light tracking-[0.26em] sm:tracking-[0.32em] leading-none ${
+                  isLightMode ? 'text-stone-900' : 'text-stone-50'
+                }`}
+              >
                 EMBER & OAK
               </h1>
-              <span className="block text-[9px] uppercase tracking-[0.28em] text-stone-400 mt-1">
-                Table 07 · Interactive Menu
+              <span
+                className={`block text-[8px] sm:text-[9px] uppercase tracking-[0.2em] sm:tracking-[0.28em] mt-1 ${
+                  isLightMode ? 'text-stone-600' : 'text-stone-400'
+                }`}
+              >
+                Table 07
               </span>
             </div>
           </div>
         </div>
 
         {/* Search & Actions */}
-        <div className="flex items-center gap-2.5 sm:gap-3">
+        <div className="flex items-center gap-1.5 sm:gap-3">
           <div className="relative hidden md:block">
-            <Search className="w-3.5 h-3.5 text-stone-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <Search
+              className={`w-3.5 h-3.5 absolute left-3.5 top-1/2 -translate-y-1/2 ${
+                isLightMode ? 'text-stone-500' : 'text-stone-400'
+              }`}
+            />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search menu"
-              className="w-40 lg:w-48 bg-black/35 backdrop-blur-2xl border border-white/10 focus:border-[#c8a97e]/60 rounded-full pl-9 pr-4 py-2 text-[11px] tracking-wide text-stone-100 placeholder-stone-500 outline-none transition"
+              className={`w-40 lg:w-48 backdrop-blur-2xl border focus:border-[#c8a97e]/60 rounded-full pl-9 pr-4 py-2 text-[11px] tracking-wide outline-none transition ${
+                isLightMode
+                  ? 'bg-white/75 border-stone-300/80 text-stone-900 placeholder-stone-500'
+                  : 'bg-black/35 border-white/10 text-stone-100 placeholder-stone-500'
+              }`}
             />
           </div>
 
           <button
             onClick={handleCallWaiter}
             title={waiterCalled ? 'Click to cancel waiter request' : 'Call waiter to Table 07'}
-            className={`flex items-center gap-1.5 backdrop-blur-2xl border rounded-full px-3.5 py-2 text-[11px] tracking-wider uppercase transition active:scale-95 ${
+            className={`flex items-center gap-1.5 backdrop-blur-2xl border rounded-full p-2 sm:px-3.5 sm:py-2 text-[11px] tracking-wider uppercase transition active:scale-95 ${
               waiterCalled
-                ? 'bg-[#c8a97e]/20 border-[#c8a97e]/70 text-[#e7d3b0]'
-                : 'bg-black/35 hover:bg-white/10 border-white/10 text-stone-200'
+                ? 'bg-[#c8a97e]/20 border-[#c8a97e]/70 text-[#9c7a4c]'
+                : isLightMode
+                  ? 'bg-white/75 hover:bg-white border-stone-300/80 text-stone-800'
+                  : 'bg-black/35 hover:bg-white/10 border-white/10 text-stone-200'
             }`}
           >
             <Bell className={`w-3.5 h-3.5 ${waiterCalled ? 'animate-pulse text-[#c8a97e]' : ''}`} />
@@ -892,20 +984,40 @@ export default function App() {
           </button>
 
           <button
+            onClick={() => setIsLightMode((prev) => !prev)}
+            title={isLightMode ? 'Switch to Dark Mode' : 'Switch to Light Mode'}
+            className={`flex items-center justify-center backdrop-blur-2xl border rounded-full p-2 transition active:scale-95 ${
+              isLightMode
+                ? 'bg-white/75 hover:bg-white border-stone-300/80 text-stone-800'
+                : 'bg-black/35 hover:bg-white/10 border-white/10 text-stone-200'
+            }`}
+          >
+            {isLightMode ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
+          </button>
+
+          <button
             onClick={() => setResetTrigger((n) => n + 1)}
             title="Reset 3D View"
-            className="flex items-center gap-1.5 bg-black/35 hover:bg-white/10 backdrop-blur-2xl border border-white/10 rounded-full px-3.5 py-2 text-[11px] tracking-wider uppercase text-stone-300 transition active:scale-95"
+            className={`flex items-center gap-1.5 backdrop-blur-2xl border rounded-full p-2 sm:px-3.5 sm:py-2 text-[11px] tracking-wider uppercase transition active:scale-95 ${
+              isLightMode
+                ? 'bg-white/75 hover:bg-white border-stone-300/80 text-stone-700'
+                : 'bg-black/35 hover:bg-white/10 border-white/10 text-stone-300'
+            }`}
           >
-            <RotateCcw className="w-3 h-3" />
+            <RotateCcw className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
             <span className="hidden sm:inline">Reset</span>
           </button>
 
           <button
             onClick={() => setIsCartOpen(true)}
-            className="relative flex items-center gap-2 bg-stone-100 hover:bg-white text-stone-950 font-medium tracking-wider uppercase rounded-full px-5 py-2 text-[11px] shadow-lg transition active:scale-95"
+            className={`relative flex items-center gap-1.5 sm:gap-2 font-medium tracking-wider uppercase rounded-full px-3.5 sm:px-5 py-2 text-[10px] sm:text-[11px] shadow-lg transition active:scale-95 ${
+              isLightMode
+                ? 'bg-stone-900 hover:bg-stone-800 text-stone-50'
+                : 'bg-stone-100 hover:bg-white text-stone-950'
+            }`}
           >
             <ShoppingBag className="w-3.5 h-3.5" />
-            <span>Bag</span>
+            <span className="hidden xs:inline">Bag</span>
             {cartCount > 0 && (
               <span className="ml-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#c8a97e] text-stone-950 text-[10px] font-bold flex items-center justify-center">
                 {cartCount}
@@ -918,18 +1030,26 @@ export default function App() {
       {/* ================================================================ */}
       {/* EDITORIAL CENTER STAGE TITLE (Gallery Style)                     */}
       {/* ================================================================ */}
-      <div className="pointer-events-none absolute top-24 left-1/2 -translate-x-1/2 z-20 text-center w-full max-w-md px-6">
-        <span className="inline-block text-[10px] uppercase tracking-[0.34em] text-[#c8a97e] mb-1.5">
+      <div className="pointer-events-none absolute top-16 sm:top-24 left-1/2 -translate-x-1/2 z-20 text-center w-full max-w-md px-4 sm:px-6">
+        <span className="inline-block text-[9px] sm:text-[10px] uppercase tracking-[0.34em] text-[#c8a97e] mb-1 sm:mb-1.5">
           {activeDish.category}
         </span>
-        <h2 className="text-2xl sm:text-4xl font-light tracking-tight text-stone-50 drop-shadow">
+        <h2
+          className={`text-xl sm:text-4xl font-light tracking-tight drop-shadow ${
+            isLightMode ? 'text-stone-900' : 'text-stone-50'
+          }`}
+        >
           {activeDish.name}
         </h2>
-        <div className="mt-2 flex items-center justify-center gap-3 text-[11px] font-light tracking-wide text-stone-400">
+        <div
+          className={`mt-1.5 sm:mt-2 flex items-center justify-center gap-2.5 sm:gap-3 text-[10px] sm:text-[11px] font-light tracking-wide ${
+            isLightMode ? 'text-stone-600' : 'text-stone-400'
+          }`}
+        >
           <span>{formatINR(activeDish.price)}</span>
-          <span className="w-1 h-1 rounded-full bg-stone-600" />
+          <span className={`w-1 h-1 rounded-full ${isLightMode ? 'bg-stone-400' : 'bg-stone-600'}`} />
           <span>{activeDish.prepTime}</span>
-          <span className="w-1 h-1 rounded-full bg-stone-600" />
+          <span className={`w-1 h-1 rounded-full ${isLightMode ? 'bg-stone-400' : 'bg-stone-600'}`} />
           <span>{activeDish.calories}</span>
         </div>
       </div>
@@ -977,9 +1097,9 @@ export default function App() {
       {/* ================================================================ */}
       {/* COMPACT BOTTOM DOCK (Categories + Primary Action)                */}
       {/* ================================================================ */}
-      <section className="absolute bottom-6 left-1/2 -translate-x-1/2 z-20 w-[calc(100%-2.5rem)] max-w-3xl flex flex-col items-center gap-3">
+      <section className="absolute bottom-4 sm:bottom-6 left-1/2 -translate-x-1/2 z-20 w-[calc(100%-1.5rem)] sm:w-[calc(100%-2.5rem)] max-w-3xl flex flex-col items-center gap-2.5 sm:gap-3">
         {/* Mobile/Tablet Horizontal Dish Switcher */}
-        <div className="flex lg:hidden items-center gap-2 overflow-x-auto max-w-full pb-1 no-scrollbar">
+        <div className="flex lg:hidden items-center gap-2 overflow-x-auto max-w-full pb-1 no-scrollbar px-1">
           {filteredMenu.map((dish) => {
             const isActive = activeDish.id === dish.id;
             return (
@@ -988,8 +1108,12 @@ export default function App() {
                 onClick={() => setActiveDish(dish)}
                 className={`whitespace-nowrap px-3.5 py-1.5 rounded-full text-[11px] backdrop-blur-2xl border transition ${
                   isActive
-                    ? 'bg-[#c8a97e] text-stone-950 border-[#c8a97e] font-medium'
-                    : 'bg-black/40 text-stone-300 border-white/10'
+                    ? isLightMode
+                      ? 'bg-stone-900 text-stone-50 border-stone-900 font-medium'
+                      : 'bg-[#c8a97e] text-stone-950 border-[#c8a97e] font-medium'
+                    : isLightMode
+                      ? 'bg-white/80 text-stone-700 border-stone-300/80'
+                      : 'bg-black/40 text-stone-300 border-white/10'
                 }`}
               >
                 {dish.name} · {formatINR(dish.price)}
@@ -999,19 +1123,29 @@ export default function App() {
         </div>
 
         {/* Floating Dock Bar */}
-        <div className="w-full bg-black/40 backdrop-blur-2xl border border-white/10 rounded-full px-3 sm:px-5 py-2.5 flex items-center justify-between gap-4 shadow-2xl">
+        <div
+          className={`w-full backdrop-blur-2xl border rounded-full px-2.5 sm:px-5 py-2 sm:py-2.5 flex items-center justify-between gap-2 sm:gap-4 shadow-2xl ${
+            isLightMode
+              ? 'bg-white/80 border-stone-300/80'
+              : 'bg-black/40 border-white/10'
+          }`}
+        >
           {/* Categories */}
-          <div className="flex items-center gap-1 sm:gap-2 overflow-x-auto no-scrollbar">
+          <div className="flex items-center gap-0.5 sm:gap-2 overflow-x-auto no-scrollbar">
             {CATEGORIES.map((cat) => {
               const active = selectedCategory === cat;
               return (
                 <button
                   key={cat}
                   onClick={() => setSelectedCategory(cat)}
-                  className={`whitespace-nowrap px-3 py-1.5 rounded-full text-[10px] uppercase tracking-[0.2em] transition ${
+                  className={`whitespace-nowrap px-2.5 sm:px-3 py-1.5 rounded-full text-[9px] sm:text-[10px] uppercase tracking-[0.18em] sm:tracking-[0.2em] transition ${
                     active
-                      ? 'bg-white/15 text-stone-50 font-medium'
-                      : 'text-stone-400 hover:text-stone-200'
+                      ? isLightMode
+                        ? 'bg-stone-900/10 text-stone-900 font-medium'
+                        : 'bg-white/15 text-stone-50 font-medium'
+                      : isLightMode
+                        ? 'text-stone-500 hover:text-stone-900'
+                        : 'text-stone-400 hover:text-stone-200'
                   }`}
                 >
                   {cat}
@@ -1023,7 +1157,11 @@ export default function App() {
           {/* Primary Action */}
           <button
             onClick={() => openCustomize(activeDish)}
-            className="shrink-0 py-2 px-5 sm:px-6 rounded-full bg-stone-100 hover:bg-white text-stone-950 font-medium tracking-[0.14em] uppercase text-[10px] sm:text-[11px] flex items-center gap-2 transition active:scale-95"
+            className={`shrink-0 py-2 px-4 sm:px-6 rounded-full font-medium tracking-[0.12em] sm:tracking-[0.14em] uppercase text-[10px] sm:text-[11px] flex items-center gap-1.5 sm:gap-2 transition active:scale-95 ${
+              isLightMode
+                ? 'bg-stone-900 hover:bg-stone-800 text-stone-50'
+                : 'bg-stone-100 hover:bg-white text-stone-950'
+            }`}
           >
             <span>Order · {formatINR(activeDish.price)}</span>
             <ArrowRight className="w-3.5 h-3.5" />
